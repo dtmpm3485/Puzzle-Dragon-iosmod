@@ -2,7 +2,9 @@
 
 AUTOCAT JP iOS MOD for Puzzle & Dragons.
 
-- Feature: one-hit (toggle in the menu, on by default)
+- Features: one-hit (toggle, on by default), invincibility (toggle,
+  off by default), speed (numeric input, 1.0 by default; committed
+  from the keyboard Done button or by closing the menu)
 - UI: rainbow menu icon (draggable), black/gold drawer, app-exit button
 - Patch: direct Mach-O patch, same shape as the other AUTOCAT JP mods.
   The HP subtraction branches to a cave stub that reads a config byte

@@ -70,6 +70,8 @@ static BOOL PadVerify(void) {
 @property(nonatomic, strong) UITextField *speedField;
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, assign) BOOL open;
+- (void)commitSpeedField;
+- (void)doneSpeed;
 @end
 
 @implementation PadModUI
@@ -219,6 +221,15 @@ static BOOL PadVerify(void) {
     self.speedField.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
     self.speedField.delegate = self;
     self.speedField.returnKeyType = UIReturnKeyDone;
+    // Decimal pad has no return key; same Done toolbar as TsumMod.
+    UIToolbar *bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
+    bar.items = @[
+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace
+                                                      target:nil action:nil],
+        [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
+                                                      target:self action:@selector(doneSpeed)],
+    ];
+    self.speedField.inputAccessoryView = bar;
     [speedRow addSubview:self.speedField];
     UIView *invRow = [[UIView alloc] initWithFrame:CGRectMake(14, 240, drawerW - 28, 52)];
     invRow.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1.0];
@@ -277,6 +288,7 @@ static BOOL PadVerify(void) {
 }
 
 - (void)toggleDrawer {
+    if (self.open) [self doneSpeed];
     self.open = !self.open;
     self.launcher.hidden = self.open;
     CGRect bounds = self.window.rootViewController.view.bounds;
@@ -308,6 +320,11 @@ static BOOL PadVerify(void) {
     volatile uint8_t *cfg = PadConfig();
     if (cfg) *(volatile float *)(cfg + 4) = factor;
     self.speedField.text = [NSString stringWithFormat:@"%.2g", factor];
+}
+
+- (void)doneSpeed {
+    [self commitSpeedField];
+    [self.speedField resignFirstResponder];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
