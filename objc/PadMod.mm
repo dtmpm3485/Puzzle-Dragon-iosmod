@@ -2,9 +2,6 @@
 #import <mach-o/dyld.h>
 #import <mach-o/getsect.h>
 #include <stdlib.h>
-#include <dlfcn.h>
-#include <mach/mach_time.h>
-#include <time.h>
 #include <QuartzCore/QuartzCore.h>
 #include "PadCore.h"
 
@@ -14,71 +11,6 @@ const uint32_t kShareBValue = 0x8c14d207u;
 static const uint32_t kShareB = 0x8c14d207u;
 
 
-// Speed hack: virtual monotonic clock. Interposed time sources return
-// scaled time so game animations/logic run faster. Wall clock
-// (gettimeofday/time) is left alone.
-static volatile double gSpeedFactor = 1.0;
-static uint64_t gBaseReal = 0;
-static uint64_t gBaseVirtual = 0;
-
-// Real clock source: mach_continuous_time is not interposed, so this
-// never recurses and is safe even during early dyld initialization.
-static uint64_t RealMachAbs(void) {
-    return mach_continuous_time();
-}
-
-static uint64_t VirtualTicks(void) {
-    uint64_t real = RealMachAbs();
-    if (!gBaseReal) {
-        gBaseReal = real;
-        gBaseVirtual = real;
-    }
-    double elapsed = (double)(real - gBaseReal) * gSpeedFactor;
-    return gBaseVirtual + (uint64_t)elapsed;
-}
-
-static void SetSpeedFactor(double factor) {
-    uint64_t v = VirtualTicks();
-    gBaseReal = RealMachAbs();
-    gBaseVirtual = v;
-    gSpeedFactor = factor;
-}
-
-static uint64_t PadMachAbsoluteTime(void) {
-    return VirtualTicks();
-}
-
-typedef uint64_t (*ClockNsecFn)(clockid_t);
-static uint64_t PadClockGettimeNsec(clockid_t clock) {
-    static ClockNsecFn realFn = NULL;
-    if (!realFn) realFn = (ClockNsecFn)dlsym(RTLD_NEXT, "clock_gettime_nsec_np");
-    if (clock == CLOCK_REALTIME) return realFn(clock);
-    mach_timebase_info_data_t tb;
-    mach_timebase_info(&tb);
-    double ns = (double)VirtualTicks() * (double)tb.numer / (double)tb.denom;
-    return (uint64_t)ns;
-}
-
-typedef CFTimeInterval (*MediaTimeFn)(void);
-static CFTimeInterval PadCurrentMediaTime(void) {
-    mach_timebase_info_data_t tb;
-    mach_timebase_info(&tb);
-    double ns = (double)VirtualTicks() * (double)tb.numer / (double)tb.denom;
-    return ns / 1e9;
-}
-
-#define PAD_INTERPOSE(replacement, original)                              \
-    __attribute__((used)) static struct {                                 \
-        const void *replacement;                                          \
-        const void *original;                                             \
-    } _pad_interpose_##original                                           \
-        __attribute__((section("__DATA,__interpose"))) = {                \
-            (const void *)(unsigned long)&replacement,                    \
-            (const void *)(unsigned long)&original}
-
-PAD_INTERPOSE(PadMachAbsoluteTime, mach_absolute_time);
-PAD_INTERPOSE(PadClockGettimeNsec, clock_gettime_nsec_np);
-PAD_INTERPOSE(PadCurrentMediaTime, CACurrentMediaTime);
 
 static UIColor *Gold(void) {
     return [UIColor colorWithRed:0.831 green:0.686 blue:0.216 alpha:1.0];
@@ -135,6 +67,7 @@ static BOOL PadVerify(void) {
 @property(nonatomic, strong) UIView *drawer;
 @property(nonatomic, strong) UISwitch *oneHitSwitch;
 @property(nonatomic, strong) UISwitch *invincibleSwitch;
+@property(nonatomic, strong) UITextField *speedField;
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, assign) BOOL open;
 @end
@@ -274,18 +207,24 @@ static BOOL PadVerify(void) {
     speedRow.layer.cornerRadius = 8;
     [self.drawer addSubview:speedRow];
     [speedRow addSubview:[self label:@"倍速" frame:CGRectMake(12, 0, 60, 52) size:15 bold:YES]];
-    UISegmentedControl *speed = [[UISegmentedControl alloc]
-        initWithItems:@[@"1x", @"2x", @"3x", @"5x"]];
-    speed.frame = CGRectMake(72, 10, speedRow.bounds.size.width - 84, 32);
-    speed.selectedSegmentIndex = 0;
-    speed.selectedSegmentTintColor = Gold();
-    [speed setTitleTextAttributes:@{NSForegroundColorAttributeName: Ink()}
-                         forState:UIControlStateNormal];
-    [speed setTitleTextAttributes:@{NSForegroundColorAttributeName: UIColor.blackColor}
-                         forState:UIControlStateSelected];
-    [speed addTarget:self action:@selector(speedChanged:)
-            forControlEvents:UIControlEventValueChanged];
-    [speedRow addSubview:speed];
+    self.speedField = [[UITextField alloc] initWithFrame:CGRectMake(72, 10, 84, 32)];
+    self.speedField.text = @"1.0";
+    self.speedField.keyboardType = UIKeyboardTypeDecimalPad;
+    self.speedField.textColor = Ink();
+    self.speedField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    self.speedField.layer.cornerRadius = 8;
+    self.speedField.layer.borderWidth = 1;
+    self.speedField.layer.borderColor = Gold().CGColor;
+    self.speedField.textAlignment = NSTextAlignmentCenter;
+    self.speedField.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    [speedRow addSubview:self.speedField];
+    UIButton *apply = [UIButton buttonWithType:UIButtonTypeSystem];
+    apply.frame = CGRectMake(164, 10, 56, 32);
+    [apply setTitle:@"適用" forState:UIControlStateNormal];
+    [apply setTitleColor:Gold() forState:UIControlStateNormal];
+    apply.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    [apply addTarget:self action:@selector(speedApply:) forControlEvents:UIControlEventTouchUpInside];
+    [speedRow addSubview:apply];
 
     UIView *invRow = [[UIView alloc] initWithFrame:CGRectMake(14, 240, drawerW - 28, 52)];
     invRow.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1.0];
@@ -369,9 +308,13 @@ static BOOL PadVerify(void) {
     if (cfg) cfg[1] = sender.on ? 1 : 0;
 }
 
-- (void)speedChanged:(UISegmentedControl *)sender {
-    static const double factors[] = {1.0, 2.0, 3.0, 5.0};
-    SetSpeedFactor(factors[sender.selectedSegmentIndex]);
+- (void)speedApply:(id)sender {
+    [self.speedField resignFirstResponder];
+    float factor = [self.speedField.text floatValue];
+    if (!(factor > 0)) factor = 1.0f;
+    volatile uint8_t *cfg = PadConfig();
+    if (cfg) *(volatile float *)(cfg + 4) = factor;
+    self.speedField.text = [NSString stringWithFormat:@"%.2g", factor];
 }
 
 - (void)exitApp {
@@ -387,6 +330,7 @@ __attribute__((constructor)) static void PadModInit(void) {
     volatile uint8_t *cfg = PadConfig();
     if (cfg && PadVerify()) {
         *cfg = 1;
+        *(volatile float *)(cfg + 4) = 1.0f;
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
