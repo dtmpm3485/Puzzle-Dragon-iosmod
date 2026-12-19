@@ -2,7 +2,7 @@
 
 mod data;
 
-use core::ffi::{c_int, c_void};
+use core::ffi::c_int;
 use core::panic::PanicInfo;
 use data::{ENC_BRANCH, ENC_MASK, ENC_OFFS, ENC_PATCH, ENC_SIG, SHARE_A};
 
@@ -10,19 +10,6 @@ use data::{ENC_BRANCH, ENC_MASK, ENC_OFFS, ENC_PATCH, ENC_SIG, SHARE_A};
 fn panic(_info: &PanicInfo) -> ! {
     loop {}
 }
-
-// mach_vm_protect / sys_icache_invalidate are provided by libSystem.
-extern "C" {
-    fn mach_task_self() -> u32;
-    fn mach_vm_protect(task: u32, address: u64, size: u64, set_max: c_int, new_prot: c_int)
-        -> c_int;
-    fn sys_icache_invalidate(start: *mut c_void, size: usize);
-}
-
-const VM_PROT_READ: c_int = 0x1;
-const VM_PROT_WRITE: c_int = 0x2;
-const VM_PROT_EXECUTE: c_int = 0x4;
-const VM_PROT_COPY: c_int = 0x10;
 
 fn keystream(key: u32, i: u32) -> u32 {
     let mut x = key ^ 0x9e3779b9u32.wrapping_mul(i.wrapping_add(1));
@@ -96,7 +83,11 @@ fn matches(words: &[u32], d: &Decoded) -> bool {
     let mut i = 0;
     while i < 28 {
         // Patch points accept either the original or the patched word.
+        // Index 6 is the subtraction replaced by a branch to the stub.
         let mut ok = words[i] & d.mask[i] == d.sig[i] & d.mask[i];
+        if i == 6 && words[i] & 0x7c000000 == 0x14000000 {
+            ok = true;
+        }
         if !ok {
             let mut j = 0;
             while j < 4 {
@@ -131,96 +122,32 @@ fn matches(words: &[u32], d: &Decoded) -> bool {
     true
 }
 
-static mut SITE: usize = 0;
-static mut ORIGINAL: [u32; 4] = [0; 4];
-static mut APPLIED: bool = false;
-
-unsafe fn write_words(site: usize, offs: &[usize; 4], words: *const u32) -> bool {
-    let page = (site as u64) & !0x3fffu64;
-    let task = mach_task_self();
-    if mach_vm_protect(
-        task,
-        page,
-        0x4000,
-        0,
-        VM_PROT_READ | VM_PROT_WRITE | VM_PROT_COPY,
-    ) != 0
-    {
-        return false;
-    }
-    let mut i = 0;
-    while i < 4 {
-        core::ptr::write_volatile((site + offs[i]) as *mut u32, *words.add(i));
-        i += 1;
-    }
-    sys_icache_invalidate(site as *mut c_void, 0x40);
-    mach_vm_protect(task, page, 0x4000, 0, VM_PROT_READ | VM_PROT_EXECUTE) == 0
-}
-
-/// Find the site in [base, base+len) and apply (enable=1) or restore (0).
-/// Returns 1 when the requested state is active, 0 on failure.
-/// The site must match exactly once; otherwise nothing is written.
+/// Verify the one-hit site exists exactly once in [base, base+len).
+/// Returns 1 when found. The patch itself is in the binary (runtime
+/// code patching is blocked by code signing on stock iOS); this only
+/// gates enabling the config byte the stub reads.
 #[no_mangle]
-pub extern "C" fn pad_core_set_onehit(
-    base: *const u8,
-    len: usize,
-    share_b: u32,
-    enable: c_int,
-) -> c_int {
+pub extern "C" fn pad_core_verify(base: *const u8, len: usize, share_b: u32) -> c_int {
     if base.is_null() || len < 28 * 4 {
         return 0;
     }
     let d = decode(share_b);
-    unsafe {
-        if SITE == 0 {
-            let words = core::slice::from_raw_parts(base as *const u32, len / 4);
-            let mut found = 0usize;
-            let mut count = 0;
-            let mut i = 0;
-            while i + 28 <= words.len() {
-                if matches(&words[i..i + 28], &d) {
-                    found = base as usize + i * 4;
-                    count += 1;
-                    if count > 1 {
-                        break;
-                    }
-                }
-                i += 1;
-            }
-            if count != 1 {
+    let words = unsafe { core::slice::from_raw_parts(base as *const u32, len / 4) };
+    let mut count = 0;
+    let mut i = 0;
+    while i + 28 <= words.len() {
+        if matches(&words[i..i + 28], &d) {
+            count += 1;
+            if count > 1 {
                 return 0;
             }
-            SITE = found;
-            let mut j = 0;
-            while j < 4 {
-                ORIGINAL[j] = core::ptr::read_volatile((SITE + d.offs[j]) as *const u32);
-                // If the binary was already patched, originals are the
-                // signature words, so toggling off still restores them.
-                if ORIGINAL[j] == d.patch[j] {
-                    ORIGINAL[j] = d.sig[d.offs[j] / 4];
-                }
-                j += 1;
-            }
-            APPLIED = core::ptr::read_volatile((SITE + d.offs[0]) as *const u32) == d.patch[0];
         }
-        if enable != 0 {
-            if APPLIED || write_words(SITE, &d.offs, d.patch.as_ptr()) {
-                APPLIED = true;
-                return 1;
-            }
-            0
-        } else if !APPLIED {
-            1
-        } else if write_words(SITE, &d.offs, &raw const ORIGINAL as *const u32) {
-            APPLIED = false;
-            1
-        } else {
-            0
-        }
+        i += 1;
+    }
+    if count == 1 {
+        1
+    } else {
+        0
     }
 }
 
-#[no_mangle]
-pub extern "C" fn pad_core_is_applied() -> c_int {
-    unsafe { if APPLIED { 1 } else { 0 } }
-}

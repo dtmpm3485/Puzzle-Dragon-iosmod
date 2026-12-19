@@ -3,10 +3,13 @@
 
 Usage: python3 tools/inject.py <decrypted.ipa> [out.ipa]
 
-Adds an LC_LOAD_DYLIB for @rpath/PadMod.framework/PadMod to the main
-binary (the game code itself is not modified) and copies the framework
-into Payload/pad.app/Frameworks/. The output is unsigned; sign with
-ESign before installing.
+Patches the HP subtraction to branch to a cave stub that reads a config
+byte in a new __DATA,__padcfg section (written by the framework UI),
+adds an LC_LOAD_DYLIB for @rpath/PadMod.framework/PadMod, and copies
+the framework into Payload/pad.app/Frameworks/. Runtime code patching
+is blocked by code signing on stock iOS, so the patch is in the file
+and only the config byte changes at runtime. The output is unsigned;
+sign with ESign before installing.
 """
 import os
 import struct
@@ -16,6 +19,84 @@ import zipfile
 TARGET = "Payload/pad.app/pad"
 FRAMEWORK_DIR = "Payload/pad.app/Frameworks/PadMod.framework"
 LOAD_PATH = b"@rpath/PadMod.framework/PadMod"
+
+
+# 23.6.1 layout. The stub lives in the zero padding after __oslogstring
+# at the end of the __TEXT page; the config byte sits in a zerofill
+# section appended to __DATA (framework writes it, stub reads it).
+SITE = 0x563F58            # sub x8, x8, x21 (file offset == vmaddr-0x100000000)
+SITE_ORIGINAL = 0xCB150108
+STUB = 0x110C020
+STUB_VMADDR = 0x100000000 + STUB
+CFG_VMADDR = 0x102CDBC00
+STUB_WORDS = [
+    0xF000DE69,  # adrp x9, cfg@PAGE
+    0x39700129,  # ldrb w9, [x9, #0xc00]
+    0x340000E9,  # cbz w9, off
+    0xD3607F9C,  # lsl x28, x28, #32
+    0xAA08039C,  # orr x28, x28, x8
+    0xF10006BF,  # cmp x21, #1
+    0x9A9CA3FC,  # csel x28, xzr, x28, ge
+    0x17D15FCA,  # b 0x100563f64 (max-HP clamp)
+    0xCB150108,  # off: sub x8, x8, x21
+    0xAB1C811C,  # adds x28, x8, x28, lsl #32
+    0x542BFAE1,  # b.mi 0x100563fa8 (HP = 0)
+    0x17D15FC5,  # b 0x100563f64
+]
+
+
+def patch_binary(data: bytes) -> bytes:
+    out = bytearray(data)
+    site_word = struct.unpack_from("<I", out, SITE)[0]
+    branch = 0x14000000 | (((STUB_VMADDR - (0x100000000 + SITE)) // 4) & 0x3FFFFFF)
+    if site_word == branch:
+        print("stub branch already present")
+    elif site_word == SITE_ORIGINAL:
+        struct.pack_into("<I", out, SITE, branch)
+    else:
+        sys.exit(f"unexpected word at patch site: {site_word:#x}; stop")
+    cave = bytes(out[STUB:STUB + 4 * len(STUB_WORDS)])
+    stub_bytes = struct.pack("<%dI" % len(STUB_WORDS), *STUB_WORDS)
+    if cave == stub_bytes:
+        print("stub already present")
+    elif any(cave):
+        sys.exit("stub cave is not empty; stop")
+    else:
+        out[STUB:STUB + len(stub_bytes)] = stub_bytes
+
+    # Append a __padcfg zerofill section to the __DATA segment command,
+    # shifting later load commands into the header padding.
+    ncmds, sizeofcmds = struct.unpack_from("<II", out, 16)
+    off = 32
+    for _ in range(ncmds):
+        cmd, size = struct.unpack_from("<II", out, off)
+        if cmd == 0x19 and out[off + 8:off + 16] == b"__DATA\x00\x00":
+            nsects = struct.unpack_from("<I", out, off + 64)[0]
+            for j in range(nsects):
+                soff = off + 72 + j * 80
+                if out[soff:soff + 8] == b"__padcfg":
+                    print("__padcfg section already present")
+                    return bytes(out)
+            header_end = 32 + sizeofcmds
+            if any(out[header_end:header_end + 80]):
+                sys.exit("no room for __padcfg section header; stop")
+            insert_at = off + size
+            tail = bytes(out[insert_at:header_end])
+            out[insert_at + 80:header_end + 80] = tail
+            sect = bytearray(80)
+            sect[0:8] = b"__padcfg"
+            sect[16:22] = b"__DATA"
+            struct.pack_into("<QQ", sect, 32, CFG_VMADDR, 16)
+            struct.pack_into("<I", sect, 52, 4)   # align 2^4
+            struct.pack_into("<I", sect, 64, 1)   # S_ZEROFILL
+            out[insert_at:insert_at + 80] = sect
+            struct.pack_into("<I", out, off + 4, size + 80)
+            struct.pack_into("<I", out, off + 64, nsects + 1)
+            struct.pack_into("<I", out, 20, sizeofcmds + 80)
+            print("__padcfg section added")
+            return bytes(out)
+        off += size
+    sys.exit("__DATA segment not found; stop")
 
 
 def add_load_command(data: bytes) -> bytes:
@@ -69,7 +150,7 @@ def main():
     zin = zipfile.ZipFile(src)
     if TARGET not in zin.namelist():
         sys.exit(f"{TARGET} not in IPA; stop")
-    pad = add_load_command(zin.read(TARGET))
+    pad = add_load_command(patch_binary(zin.read(TARGET)))
 
     with zipfile.ZipFile(out, "w") as zout:
         for info in zin.infolist():

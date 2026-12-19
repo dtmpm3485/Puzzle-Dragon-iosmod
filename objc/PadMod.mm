@@ -6,6 +6,7 @@
 
 // Runtime key share. The other share lives in the Rust core; neither
 // half alone decodes the signature/patch data.
+const uint32_t kShareBValue = 0x8c14d207u;
 static const uint32_t kShareB = 0x8c14d207u;
 
 static UIColor *Gold(void) {
@@ -15,8 +16,46 @@ static UIColor *Ink(void) {
     return [UIColor colorWithRed:0.961 green:0.933 blue:0.871 alpha:1.0];
 }
 
+// Full-screen overlay that only takes touches on the launcher/drawer;
+// everything else falls through to the game.
+@interface PadModWindow : UIWindow
+@property(nonatomic, weak) UIView *launcherView;
+@property(nonatomic, weak) UIView *drawerView;
+@end
+
+@implementation PadModWindow
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    if (hit == self.launcherView || hit == self.drawerView ||
+        [hit isDescendantOfView:self.launcherView] ||
+        [hit isDescendantOfView:self.drawerView]) {
+        return hit;
+    }
+    return nil;
+}
+@end
+
+static volatile uint8_t *PadConfig(void) {
+    const struct mach_header_64 *header =
+        (const struct mach_header_64 *)_dyld_get_image_header(0);
+    const struct section_64 *sect =
+        getsectbynamefromheader_64(header, "__DATA", "__padcfg");
+    if (!sect) return NULL;
+    return (volatile uint8_t *)(sect->addr + _dyld_get_image_vmaddr_slide(0));
+}
+
+static BOOL PadVerify(void) {
+    const struct mach_header_64 *header =
+        (const struct mach_header_64 *)_dyld_get_image_header(0);
+    unsigned long size = 0;
+    uint8_t *text = getsectiondata(header, "__TEXT", "__text", &size);
+    if (!text || size == 0) return NO;
+    extern const uint32_t kShareBValue;
+    return pad_core_verify(text, (size_t)size, kShareBValue) == 1;
+}
+
 @interface PadModUI : NSObject
-@property(nonatomic, strong) UIWindow *window;
+@property(nonatomic, strong) PadModWindow *window;
 @property(nonatomic, strong) UIButton *launcher;
 @property(nonatomic, strong) UIImageView *launcherAnimation;
 @property(nonatomic, strong) UIView *drawer;
@@ -28,12 +67,16 @@ static UIColor *Ink(void) {
 @implementation PadModUI
 
 - (BOOL)applyOneHit:(BOOL)enable {
-    const struct mach_header_64 *header =
-        (const struct mach_header_64 *)_dyld_get_image_header(0);
-    unsigned long size = 0;
-    uint8_t *text = getsectiondata(header, "__TEXT", "__text", &size);
-    if (!text || size == 0) return NO;
-    return pad_core_set_onehit(text, (size_t)size, kShareB, enable ? 1 : 0) == 1;
+    volatile uint8_t *cfg = PadConfig();
+    if (!cfg) return NO;
+    if (enable && !PadVerify()) return NO;
+    *cfg = enable ? 1 : 0;
+    return YES;
+}
+
+- (BOOL)oneHitApplied {
+    volatile uint8_t *cfg = PadConfig();
+    return cfg && *cfg != 0;
 }
 
 - (UILabel *)label:(NSString *)text frame:(CGRect)frame size:(CGFloat)size bold:(BOOL)bold {
@@ -67,7 +110,7 @@ static UIColor *Ink(void) {
     }
     if (!scene) return;
 
-    self.window = [[UIWindow alloc] initWithWindowScene:scene];
+    self.window = [[PadModWindow alloc] initWithWindowScene:scene];
     self.window.windowLevel = UIWindowLevelAlert + 1;
     self.window.backgroundColor = UIColor.clearColor;
     UIViewController *root = [UIViewController new];
@@ -139,7 +182,7 @@ static UIColor *Ink(void) {
                                          (52 - swSize.height) / 2,
                                          swSize.width, swSize.height);
     self.oneHitSwitch.onTintColor = Gold();
-    self.oneHitSwitch.on = pad_core_is_applied() == 1;
+    self.oneHitSwitch.on = [self oneHitApplied];
     [self.oneHitSwitch addTarget:self action:@selector(oneHitChanged:)
                 forControlEvents:UIControlEventValueChanged];
     [row addSubview:self.oneHitSwitch];
@@ -154,6 +197,8 @@ static UIColor *Ink(void) {
                                     frame:CGRectMake(14, bottom, drawerW - 28, 44)
                                    action:@selector(toggleDrawer)
                                     color:Ink()]];
+    self.window.launcherView = self.launcher;
+    self.window.drawerView = self.drawer;
     [self.drawer addSubview:[self button:@"アプリ終了"
                                     frame:CGRectMake(14, bottom + 54, drawerW - 28, 44)
                                    action:@selector(exitApp)
@@ -161,7 +206,7 @@ static UIColor *Ink(void) {
 }
 
 - (void)refreshStatus {
-    self.status.text = pad_core_is_applied() ? @"ワンパン有効" : @"ワンパン無効";
+    self.status.text = [self oneHitApplied] ? @"ワンパン有効" : @"ワンパン無効";
 }
 
 - (void)dragLauncher:(UIPanGestureRecognizer *)g {
@@ -190,7 +235,7 @@ static UIColor *Ink(void) {
 
 - (void)oneHitChanged:(UISwitch *)sender {
     if (![self applyOneHit:sender.on]) {
-        sender.on = pad_core_is_applied() == 1;
+        sender.on = [self oneHitApplied];
         self.status.text = @"適用できませんでした";
         return;
     }
@@ -206,13 +251,10 @@ static UIColor *Ink(void) {
 static PadModUI *gUI;
 
 __attribute__((constructor)) static void PadModInit(void) {
-    // Apply before the game gets going; the switch can restore it.
-    const struct mach_header_64 *header =
-        (const struct mach_header_64 *)_dyld_get_image_header(0);
-    unsigned long size = 0;
-    uint8_t *text = getsectiondata(header, "__TEXT", "__text", &size);
-    if (text && size > 0) {
-        pad_core_set_onehit(text, (size_t)size, kShareB, 1);
+    // One-hit on by default: the stub reads this config byte.
+    volatile uint8_t *cfg = PadConfig();
+    if (cfg && PadVerify()) {
+        *cfg = 1;
     }
     dispatch_async(dispatch_get_main_queue(), ^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
