@@ -58,6 +58,9 @@ static BOOL PadVerify(void) {
 @property(nonatomic, strong) PadModWindow *window;
 @property(nonatomic, strong) UIButton *launcher;
 @property(nonatomic, strong) UIImageView *launcherAnimation;
+@property(nonatomic, strong) NSArray<UIImage *> *iconFrames;
+@property(nonatomic, strong) NSTimer *iconTimer;
+@property(nonatomic, assign) NSUInteger iconIndex;
 @property(nonatomic, strong) UIView *drawer;
 @property(nonatomic, strong) UISwitch *oneHitSwitch;
 @property(nonatomic, strong) UILabel *status;
@@ -142,11 +145,18 @@ static BOOL PadVerify(void) {
         icon.userInteractionEnabled = NO;
         [self.launcher addSubview:icon];
         if (frames.count == 8) {
-            icon.animationImages = frames;
-            icon.animationDuration = 0.8;
-            icon.animationRepeatCount = 0;
+            self.iconFrames = frames;
             self.launcherAnimation = icon;
-            [icon startAnimating];
+            icon.layer.shadowOpacity = 0.9;
+            icon.layer.shadowRadius = 8;
+            icon.layer.shadowOffset = CGSizeZero;
+            // Drive the frames with a timer instead of animationImages
+            // so the motion and rainbow glow always run.
+            self.iconTimer = [NSTimer scheduledTimerWithTimeInterval:0.1
+                                                                target:self
+                                                              selector:@selector(iconTick)
+                                                              userInfo:nil
+                                                               repeats:YES];
         }
     } else {
         self.launcher.titleLabel.font = [UIFont boldSystemFontOfSize:11];
@@ -209,6 +219,17 @@ static BOOL PadVerify(void) {
     self.status.text = [self oneHitApplied] ? @"ワンパン有効" : @"ワンパン無効";
 }
 
+- (void)iconTick {
+    if (!self.iconFrames.count) return;
+    self.iconIndex = (self.iconIndex + 1) % self.iconFrames.count;
+    self.launcherAnimation.image = self.iconFrames[self.iconIndex];
+    CGFloat hue = (CGFloat)self.iconIndex / (CGFloat)self.iconFrames.count;
+    self.launcherAnimation.layer.shadowColor =
+        [UIColor colorWithHue:hue saturation:1.0 brightness:1.0 alpha:1.0].CGColor;
+    CGFloat scale = (self.iconIndex % 2 == 0) ? 1.0 : 1.08;
+    self.launcherAnimation.transform = CGAffineTransformMakeScale(scale, scale);
+}
+
 - (void)dragLauncher:(UIPanGestureRecognizer *)g {
     UIView *v = g.view;
     CGPoint move = [g translationInView:v.superview];
@@ -219,11 +240,6 @@ static BOOL PadVerify(void) {
 - (void)toggleDrawer {
     self.open = !self.open;
     self.launcher.hidden = self.open;
-    if (self.open) {
-        [self.launcherAnimation stopAnimating];
-    } else {
-        [self.launcherAnimation startAnimating];
-    }
     CGRect bounds = self.window.rootViewController.view.bounds;
     CGFloat drawerW = self.drawer.bounds.size.width;
     [UIView animateWithDuration:0.25 animations:^{
