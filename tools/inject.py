@@ -40,18 +40,30 @@ STUB_WORDS = [
     0x17D15FCA,  # b 0x100563f64 (max-HP clamp)
     0xCB150108,  # off: sub x8, x8, x21
     0xAB1C811C,  # adds x28, x8, x28, lsl #32
-    0x542BFAE1,  # b.mi 0x100563fa8 (HP = 0)
-    0x17D15FC5,  # b 0x100563f64
+    # b.cond/cbz/tbnz only reach +-1MB and the cave is ~11MB from the
+    # sites, so OFF paths use an inverted short branch over an
+    # unconditional B (range +-128MB). Flags/registers are untouched.
+    0x17D15FC6,  # b 0x100563f60 (original b.mi, flags still live)
+    0x17D15FC5,  # b 0x100563f60
     # Combo-absorb bypass stub (entered from 0x56383c, flags from the
     # threshold compare still live; ldrb/cbnz do not touch them).
     0xF000DE69,  # adrp x9, cfg@PAGE
     0x39700129,  # ldrb w9, [x9, #0xc00]
-    0x35000069,  # cbnz w9, skip
-    0x542BC36B,  # b.lt 0x1005638c8 (combo above threshold: no absorb)
-    0x17D15DF8,  # b 0x100563840 (absorb path)
-    0x17D15E19,  # skip: b 0x1005638c8
-    0xF000DE69, 0x39700129, 0x35000069, 0x542BB6EB, 0x17D15CD4, 0x17D15DB5, 0xF000DE69, 0x39700129, 0x35000069, 0x542BB7CB, 0x17D15DB7, 0x17D15DBC, 0xF000DE69, 0x39700129, 0x35000069, 0x542BCACB, 0x17D15E0C, 0x17D15E54, 0xF000DE69, 0x39700129, 0x35000069, 0x342C0288, 0x17D15FF0, 0x17D16012,
-    0xf000de69, 0x39700129, 0x35000069, 0x97d15c39, 0x17d15f4f, 0xaa1503e0, 0x17d15f4d, 0xf000de69, 0x39700129, 0x35000069, 0x342bf299, 0x17d15f83, 0x17d15f92, 0xf000de69, 0x39700129, 0x35000069, 0x370407a8, 0x17d16002, 0x17d1603e,
+    0x35000049,  # cbnz w9, skip
+    0x5400004A,  # b.ge fall (combo at/below threshold: absorb)
+    0x17D15E1A,  # skip: b 0x1005638c8
+    0x17D15DF7,  # fall: b 0x100563840 (absorb path)
+    # void / attribute-absorb / damage-absorb / second-attribute stubs,
+    # same inverted-branch shape: cbnz skip, inv-cond fall, b skip, b fall.
+    0xF000DE69, 0x39700129, 0x35000049, 0x5400004A, 0x17D15DB6, 0x17D15CD3,
+    0xF000DE69, 0x39700129, 0x35000049, 0x5400004A, 0x17D15DBD, 0x17D15DB6,
+    0xF000DE69, 0x39700129, 0x35000049, 0x5400004A, 0x17D15E55, 0x17D15E0B,
+    0xF000DE69, 0x39700129, 0x35000049, 0x35000048, 0x17D16013, 0x17D15FEF,
+    # gimmick-filter call stub (OFF: call it; ON: mov x0, x21), then
+    # shield (cbz x25) and guts (tbnz w8, #0) stubs, inverted shape.
+    0xf000de69, 0x39700129, 0x35000069, 0x97d15c39, 0x17d15f4f, 0xaa1503e0, 0x17d15f4d,
+    0xf000de69, 0x39700129, 0x35000049, 0x35000059, 0x17d15f93, 0x17d15f82,
+    0xf000de69, 0x39700129, 0x35000049, 0x36000048, 0x17d1603f, 0x17d16001,
 ]
 SITE2 = 0x56383C           # b.lt past the combo-absorb block
 SITE2_ORIGINAL = 0x5400046B
