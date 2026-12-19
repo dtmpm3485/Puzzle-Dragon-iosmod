@@ -21,15 +21,14 @@ static volatile double gSpeedFactor = 1.0;
 static uint64_t gBaseReal = 0;
 static uint64_t gBaseVirtual = 0;
 
-typedef uint64_t (*MachAbsFn)(void);
-static MachAbsFn RealMachAbs(void) {
-    static MachAbsFn fn = NULL;
-    if (!fn) fn = (MachAbsFn)dlsym(RTLD_NEXT, "mach_absolute_time");
-    return fn;
+// Real clock source: mach_continuous_time is not interposed, so this
+// never recurses and is safe even during early dyld initialization.
+static uint64_t RealMachAbs(void) {
+    return mach_continuous_time();
 }
 
 static uint64_t VirtualTicks(void) {
-    uint64_t real = RealMachAbs()();
+    uint64_t real = RealMachAbs();
     if (!gBaseReal) {
         gBaseReal = real;
         gBaseVirtual = real;
@@ -40,7 +39,7 @@ static uint64_t VirtualTicks(void) {
 
 static void SetSpeedFactor(double factor) {
     uint64_t v = VirtualTicks();
-    gBaseReal = RealMachAbs()();
+    gBaseReal = RealMachAbs();
     gBaseVirtual = v;
     gSpeedFactor = factor;
 }
@@ -136,7 +135,6 @@ static BOOL PadVerify(void) {
 @property(nonatomic, strong) UIView *drawer;
 @property(nonatomic, strong) UISwitch *oneHitSwitch;
 @property(nonatomic, strong) UISwitch *invincibleSwitch;
-@property(nonatomic, strong) UISwitch *alwaysMatchSwitch;
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, assign) BOOL open;
 @end
@@ -305,23 +303,7 @@ static BOOL PadVerify(void) {
                     forControlEvents:UIControlEventValueChanged];
     [invRow addSubview:self.invincibleSwitch];
 
-    UIView *matchRow = [[UIView alloc] initWithFrame:CGRectMake(14, 302, drawerW - 28, 52)];
-    matchRow.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1.0];
-    matchRow.layer.cornerRadius = 8;
-    [self.drawer addSubview:matchRow];
-    [matchRow addSubview:[self label:@"常時揃い" frame:CGRectMake(12, 0, 140, 52) size:15 bold:YES]];
-    self.alwaysMatchSwitch = [[UISwitch alloc] initWithFrame:CGRectZero];
-    CGSize matchSize = self.alwaysMatchSwitch.intrinsicContentSize;
-    self.alwaysMatchSwitch.frame = CGRectMake(matchRow.bounds.size.width - matchSize.width - 12,
-                                              (52 - matchSize.height) / 2,
-                                              matchSize.width, matchSize.height);
-    self.alwaysMatchSwitch.onTintColor = Gold();
-    self.alwaysMatchSwitch.on = NO;
-    [self.alwaysMatchSwitch addTarget:self action:@selector(alwaysMatchChanged:)
-                     forControlEvents:UIControlEventValueChanged];
-    [matchRow addSubview:self.alwaysMatchSwitch];
-
-    self.status = [self label:@"" frame:CGRectMake(18, 364, drawerW - 36, 20) size:12 bold:NO];
+    self.status = [self label:@"" frame:CGRectMake(18, 302, drawerW - 36, 20) size:12 bold:NO];
     self.status.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
     [self.drawer addSubview:self.status];
     [self refreshStatus];
@@ -385,11 +367,6 @@ static BOOL PadVerify(void) {
 - (void)invincibleChanged:(UISwitch *)sender {
     volatile uint8_t *cfg = PadConfig();
     if (cfg) cfg[1] = sender.on ? 1 : 0;
-}
-
-- (void)alwaysMatchChanged:(UISwitch *)sender {
-    volatile uint8_t *cfg = PadConfig();
-    if (cfg) cfg[2] = sender.on ? 1 : 0;
 }
 
 - (void)speedChanged:(UISegmentedControl *)sender {
