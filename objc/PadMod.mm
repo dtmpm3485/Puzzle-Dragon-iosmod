@@ -57,7 +57,7 @@ static BOOL PadVerify(void) {
     return pad_core_verify(text, (size_t)size, kShareBValue) == 1;
 }
 
-@interface PadModUI : NSObject
+@interface PadModUI : NSObject <UITextFieldDelegate>
 @property(nonatomic, strong) PadModWindow *window;
 @property(nonatomic, strong) UIButton *launcher;
 @property(nonatomic, strong) UIImageView *launcherAnimation;
@@ -207,7 +207,7 @@ static BOOL PadVerify(void) {
     speedRow.layer.cornerRadius = 8;
     [self.drawer addSubview:speedRow];
     [speedRow addSubview:[self label:@"倍速" frame:CGRectMake(12, 0, 60, 52) size:15 bold:YES]];
-    self.speedField = [[UITextField alloc] initWithFrame:CGRectMake(72, 10, 84, 32)];
+    self.speedField = [[UITextField alloc] initWithFrame:CGRectMake(72, 10, 140, 32)];
     self.speedField.text = @"1.0";
     self.speedField.keyboardType = UIKeyboardTypeDecimalPad;
     self.speedField.textColor = Ink();
@@ -217,15 +217,9 @@ static BOOL PadVerify(void) {
     self.speedField.layer.borderColor = Gold().CGColor;
     self.speedField.textAlignment = NSTextAlignmentCenter;
     self.speedField.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    self.speedField.delegate = self;
+    self.speedField.returnKeyType = UIReturnKeyDone;
     [speedRow addSubview:self.speedField];
-    UIButton *apply = [UIButton buttonWithType:UIButtonTypeSystem];
-    apply.frame = CGRectMake(164, 10, 56, 32);
-    [apply setTitle:@"適用" forState:UIControlStateNormal];
-    [apply setTitleColor:Gold() forState:UIControlStateNormal];
-    apply.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    [apply addTarget:self action:@selector(speedApply:) forControlEvents:UIControlEventTouchUpInside];
-    [speedRow addSubview:apply];
-
     UIView *invRow = [[UIView alloc] initWithFrame:CGRectMake(14, 240, drawerW - 28, 52)];
     invRow.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1.0];
     invRow.layer.cornerRadius = 8;
@@ -308,13 +302,21 @@ static BOOL PadVerify(void) {
     if (cfg) cfg[1] = sender.on ? 1 : 0;
 }
 
-- (void)speedApply:(id)sender {
-    [self.speedField resignFirstResponder];
+- (void)commitSpeedField {
     float factor = [self.speedField.text floatValue];
     if (!(factor > 0)) factor = 1.0f;
     volatile uint8_t *cfg = PadConfig();
     if (cfg) *(volatile float *)(cfg + 4) = factor;
     self.speedField.text = [NSString stringWithFormat:@"%.2g", factor];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+    [field resignFirstResponder];
+    return YES;
+}
+
+- (void)textFieldDidEndEditing:(UITextField *)field {
+    [self commitSpeedField];
 }
 
 - (void)exitApp {
