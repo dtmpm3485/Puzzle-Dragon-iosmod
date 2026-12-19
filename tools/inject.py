@@ -50,10 +50,19 @@ STUB_WORDS = [
     0x542BC36B,  # b.lt 0x1005638c8 (combo above threshold: no absorb)
     0x17D15DF8,  # b 0x100563840 (absorb path)
     0x17D15E19,  # skip: b 0x1005638c8
+    0xF000DE69, 0x39700129, 0x35000069, 0x542BB6EB, 0x17D15CD4, 0x17D15DB5, 0xF000DE69, 0x39700129, 0x35000069, 0x542BB7CB, 0x17D15DB7, 0x17D15DBC, 0xF000DE69, 0x39700129, 0x35000069, 0x542BCACB, 0x17D15E0C, 0x17D15E54, 0xF000DE69, 0x39700129, 0x35000069, 0x342C0288, 0x17D15FF0, 0x17D16012,
 ]
 SITE2 = 0x56383C           # b.lt past the combo-absorb block
 SITE2_ORIGINAL = 0x5400046B
 STUB2_VMADDR = STUB_VMADDR + 48
+
+# (site, original word, branch to config-gated bypass stub)
+EXTRA_SITES = [
+    (0x5633c4, 0x54001c6b, 0x142ea329),
+    (0x563768, 0x540000eb, 0x142ea246),
+    (0x5638d4, 0x5400094b, 0x142ea1f1),
+    (0x56407c, 0x34000488, 0x142ea00d),
+]
 
 
 def patch_binary(data: bytes) -> bytes:
@@ -74,6 +83,13 @@ def patch_binary(data: bytes) -> bytes:
         struct.pack_into("<I", out, SITE2, branch2)
     else:
         sys.exit(f"unexpected word at combo-absorb site: {site2_word:#x}; stop")
+    for site, original, branch in EXTRA_SITES:
+        word = struct.unpack_from("<I", out, site)[0]
+        if word == branch:
+            continue
+        if word != original:
+            sys.exit(f"unexpected word at {site:#x}: {word:#x}; stop")
+        struct.pack_into("<I", out, site, branch)
     cave = bytes(out[STUB:STUB + 4 * len(STUB_WORDS)])
     stub_bytes = struct.pack("<%dI" % len(STUB_WORDS), *STUB_WORDS)
     if cave == stub_bytes:
