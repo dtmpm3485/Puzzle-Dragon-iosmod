@@ -135,6 +135,7 @@ static BOOL PadVerify(void) {
 @property(nonatomic, assign) NSUInteger iconIndex;
 @property(nonatomic, strong) UIView *drawer;
 @property(nonatomic, strong) UISwitch *oneHitSwitch;
+@property(nonatomic, strong) UISwitch *invincibleSwitch;
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, assign) BOOL open;
 @end
@@ -287,7 +288,23 @@ static BOOL PadVerify(void) {
             forControlEvents:UIControlEventValueChanged];
     [speedRow addSubview:speed];
 
-    self.status = [self label:@"" frame:CGRectMake(18, 240, drawerW - 36, 20) size:12 bold:NO];
+    UIView *invRow = [[UIView alloc] initWithFrame:CGRectMake(14, 240, drawerW - 28, 52)];
+    invRow.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1.0];
+    invRow.layer.cornerRadius = 8;
+    [self.drawer addSubview:invRow];
+    [invRow addSubview:[self label:@"無敵" frame:CGRectMake(12, 0, 140, 52) size:15 bold:YES]];
+    self.invincibleSwitch = [[UISwitch alloc] initWithFrame:CGRectZero];
+    CGSize invSize = self.invincibleSwitch.intrinsicContentSize;
+    self.invincibleSwitch.frame = CGRectMake(invRow.bounds.size.width - invSize.width - 12,
+                                             (52 - invSize.height) / 2,
+                                             invSize.width, invSize.height);
+    self.invincibleSwitch.onTintColor = Gold();
+    self.invincibleSwitch.on = NO;
+    [self.invincibleSwitch addTarget:self action:@selector(invincibleChanged:)
+                    forControlEvents:UIControlEventValueChanged];
+    [invRow addSubview:self.invincibleSwitch];
+
+    self.status = [self label:@"" frame:CGRectMake(18, 302, drawerW - 36, 20) size:12 bold:NO];
     self.status.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
     [self.drawer addSubview:self.status];
     [self refreshStatus];
@@ -346,6 +363,11 @@ static BOOL PadVerify(void) {
         return;
     }
     [self refreshStatus];
+}
+
+- (void)invincibleChanged:(UISwitch *)sender {
+    volatile uint8_t *cfg = PadConfig();
+    if (cfg) cfg[1] = sender.on ? 1 : 0;
 }
 
 - (void)speedChanged:(UISegmentedControl *)sender {
