@@ -68,6 +68,8 @@ static BOOL PadVerify(void) {
 @property(nonatomic, strong) UISwitch *oneHitSwitch;
 @property(nonatomic, strong) UISwitch *invincibleSwitch;
 @property(nonatomic, strong) UITextField *speedField;
+@property(nonatomic, strong) UISwitch *maxHpSwitch;
+@property(nonatomic, strong) UITextField *maxHpField;
 @property(nonatomic, strong) UILabel *status;
 @property(nonatomic, assign) BOOL open;
 - (void)commitSpeedField;
@@ -247,7 +249,36 @@ static BOOL PadVerify(void) {
                     forControlEvents:UIControlEventValueChanged];
     [invRow addSubview:self.invincibleSwitch];
 
-    self.status = [self label:@"" frame:CGRectMake(18, 302, drawerW - 36, 20) size:12 bold:NO];
+
+    UIView *hpRow = [[UIView alloc] initWithFrame:CGRectMake(14, 302, drawerW - 28, 52)];
+    hpRow.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1.0];
+    hpRow.layer.cornerRadius = 8;
+    [self.drawer addSubview:hpRow];
+    [hpRow addSubview:[self label:@"最大HP固定" frame:CGRectMake(12, 0, 96, 52) size:15 bold:YES]];
+    self.maxHpField = [[UITextField alloc] initWithFrame:CGRectMake(108, 10, 72, 32)];
+    self.maxHpField.text = @"0";
+    self.maxHpField.keyboardType = UIKeyboardTypeNumberPad;
+    self.maxHpField.textColor = Ink();
+    self.maxHpField.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    self.maxHpField.layer.cornerRadius = 8;
+    self.maxHpField.layer.borderWidth = 1;
+    self.maxHpField.layer.borderColor = Gold().CGColor;
+    self.maxHpField.textAlignment = NSTextAlignmentCenter;
+    self.maxHpField.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    self.maxHpField.delegate = self;
+    self.maxHpField.inputAccessoryView = self.speedField.inputAccessoryView;
+    [hpRow addSubview:self.maxHpField];
+    self.maxHpSwitch = [[UISwitch alloc] initWithFrame:CGRectZero];
+    CGSize hpSize = self.maxHpSwitch.intrinsicContentSize;
+    self.maxHpSwitch.frame = CGRectMake(hpRow.bounds.size.width - hpSize.width - 8,
+                                        (52 - hpSize.height) / 2, hpSize.width, hpSize.height);
+    self.maxHpSwitch.onTintColor = Gold();
+    self.maxHpSwitch.on = NO;
+    [self.maxHpSwitch addTarget:self action:@selector(maxHpChanged:)
+               forControlEvents:UIControlEventValueChanged];
+    [hpRow addSubview:self.maxHpSwitch];
+
+    self.status = [self label:@"" frame:CGRectMake(18, 364, drawerW - 36, 20) size:12 bold:NO];
     self.status.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
     [self.drawer addSubview:self.status];
     [self refreshStatus];
@@ -314,6 +345,20 @@ static BOOL PadVerify(void) {
     if (cfg) cfg[1] = sender.on ? 1 : 0;
 }
 
+- (void)maxHpChanged:(UISwitch *)sender {
+    volatile uint8_t *cfg = PadConfig();
+    if (cfg) cfg[2] = sender.on ? 1 : 0;
+}
+
+- (void)commitMaxHpField {
+    long value = [self.maxHpField.text longLongValue];
+    if (value < 0) value = 0;
+    if (value > 2000000000L) value = 2000000000L;
+    volatile uint8_t *cfg = PadConfig();
+    if (cfg) *(volatile int32_t *)(cfg + 8) = (int32_t)value;
+    self.maxHpField.text = [NSString stringWithFormat:@"%ld", value];
+}
+
 - (void)commitSpeedField {
     float factor = [self.speedField.text floatValue];
     if (!(factor > 0)) factor = 1.0f;
@@ -333,7 +378,8 @@ static BOOL PadVerify(void) {
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)field {
-    [self commitSpeedField];
+    if (field == self.maxHpField) [self commitMaxHpField];
+    else [self commitSpeedField];
 }
 
 - (void)exitApp {
