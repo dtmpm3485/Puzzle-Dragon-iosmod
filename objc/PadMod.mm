@@ -56,7 +56,7 @@ static uint64_t PadClockGettimeNsec(clockid_t clock) {
     if (clock == CLOCK_REALTIME) return realFn(clock);
     mach_timebase_info_data_t tb;
     mach_timebase_info(&tb);
-    __uint128_t ns = (__uint128_t)VirtualTicks() * tb.numer / tb.denom;
+    double ns = (double)VirtualTicks() * (double)tb.numer / (double)tb.denom;
     return (uint64_t)ns;
 }
 
