@@ -36,4 +36,11 @@ elif command -v llvm-strip-23 >/dev/null 2>&1; then
   llvm-strip-23 -x "$OUT/PadMod"
 fi
 cp objc/Info.plist "$OUT/Info.plist"
+mkdir -p "$OUT/MenuIconFrames"
+python3 - "$OUT/MenuIconFrames" <<'PYEOF'
+import base64, pathlib, sys
+out = pathlib.Path(sys.argv[1])
+for f in sorted(pathlib.Path("objc/MenuIconFrames").glob("*.png.b64")):
+    (out / f.name[:-4]).write_bytes(base64.b64decode(f.read_text()))
+PYEOF
 ls -lh "$OUT/PadMod"

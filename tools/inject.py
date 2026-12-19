@@ -86,6 +86,12 @@ def main():
             with open(os.path.join(framework, name), "rb") as f:
                 zout.writestr(f"{FRAMEWORK_DIR}/{name}", f.read(),
                               compress_type=zipfile.ZIP_DEFLATED)
+        frames_dir = os.path.join(framework, "MenuIconFrames")
+        if os.path.isdir(frames_dir):
+            for name in sorted(os.listdir(frames_dir)):
+                with open(os.path.join(frames_dir, name), "rb") as f:
+                    zout.writestr(f"{FRAMEWORK_DIR}/MenuIconFrames/{name}",
+                                  f.read(), compress_type=zipfile.ZIP_DEFLATED)
     print(out, os.path.getsize(out))
 
 

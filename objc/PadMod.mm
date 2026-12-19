@@ -17,7 +17,8 @@ static UIColor *Ink(void) {
 
 @interface PadModUI : NSObject
 @property(nonatomic, strong) UIWindow *window;
-@property(nonatomic, strong) UIButton *tab;
+@property(nonatomic, strong) UIButton *launcher;
+@property(nonatomic, strong) UIImageView *launcherAnimation;
 @property(nonatomic, strong) UIView *drawer;
 @property(nonatomic, strong) UISwitch *oneHitSwitch;
 @property(nonatomic, strong) UILabel *status;
@@ -75,21 +76,46 @@ static UIColor *Ink(void) {
     self.window.hidden = NO;
 
     CGRect bounds = root.view.bounds;
-    CGFloat tabW = 26, tabH = 92;
-    self.tab = [UIButton buttonWithType:UIButtonTypeCustom];
-    self.tab.frame = CGRectMake(bounds.size.width - tabW, bounds.size.height * 0.38, tabW, tabH);
-    self.tab.backgroundColor = [UIColor colorWithWhite:0.06 alpha:0.96];
-    self.tab.layer.cornerRadius = 10;
-    self.tab.layer.borderColor = [UIColor colorWithRed:0.23 green:0.18 blue:0.08 alpha:1.0].CGColor;
-    self.tab.layer.borderWidth = 1;
-    self.tab.titleLabel.font = [UIFont boldSystemFontOfSize:11];
-    self.tab.titleLabel.numberOfLines = 0;
-    self.tab.titleLabel.textAlignment = NSTextAlignmentCenter;
-    [self.tab setTitle:@"M\nE\nN\nU" forState:UIControlStateNormal];
-    [self.tab setTitleColor:Gold() forState:UIControlStateNormal];
-    [self.tab addTarget:self action:@selector(toggleDrawer)
-       forControlEvents:UIControlEventTouchUpInside];
-    [root.view addSubview:self.tab];
+    CGFloat side = 54;
+    self.launcher = [UIButton buttonWithType:UIButtonTypeCustom];
+    self.launcher.frame = CGRectMake(bounds.size.width - side - 6,
+                                     bounds.size.height * 0.38, side, side);
+    self.launcher.backgroundColor = UIColor.clearColor;
+    self.launcher.accessibilityLabel = @"AUTOCAT JP メニュー";
+    NSBundle *bundle = [NSBundle bundleForClass:[self class]];
+    NSMutableArray<UIImage *> *frames = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 8; i++) {
+        NSString *name = [NSString stringWithFormat:@"%02lu", (unsigned long)i];
+        NSString *path = [bundle pathForResource:name ofType:@"png"
+                                     inDirectory:@"MenuIconFrames"];
+        UIImage *frame = path ? [UIImage imageWithContentsOfFile:path] : nil;
+        if (!frame) break;
+        [frames addObject:frame];
+    }
+    if (frames.count) {
+        UIImageView *icon = [[UIImageView alloc] initWithImage:frames.firstObject];
+        icon.frame = self.launcher.bounds;
+        icon.contentMode = UIViewContentModeScaleAspectFit;
+        icon.userInteractionEnabled = NO;
+        [self.launcher addSubview:icon];
+        if (frames.count == 8) {
+            icon.animationImages = frames;
+            icon.animationDuration = 0.8;
+            icon.animationRepeatCount = 0;
+            self.launcherAnimation = icon;
+            [icon startAnimating];
+        }
+    } else {
+        self.launcher.titleLabel.font = [UIFont boldSystemFontOfSize:11];
+        [self.launcher setTitle:@"MENU" forState:UIControlStateNormal];
+        [self.launcher setTitleColor:Gold() forState:UIControlStateNormal];
+    }
+    [self.launcher addTarget:self action:@selector(toggleDrawer)
+            forControlEvents:UIControlEventTouchUpInside];
+    UIPanGestureRecognizer *pan =
+        [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dragLauncher:)];
+    [self.launcher addGestureRecognizer:pan];
+    [root.view addSubview:self.launcher];
 
     CGFloat drawerW = 260;
     self.drawer = [[UIView alloc] initWithFrame:CGRectMake(bounds.size.width, 0, drawerW, bounds.size.height)];
@@ -138,8 +164,21 @@ static UIColor *Ink(void) {
     self.status.text = pad_core_is_applied() ? @"ワンパン有効" : @"ワンパン無効";
 }
 
+- (void)dragLauncher:(UIPanGestureRecognizer *)g {
+    UIView *v = g.view;
+    CGPoint move = [g translationInView:v.superview];
+    v.center = CGPointMake(v.center.x + move.x, v.center.y + move.y);
+    [g setTranslation:CGPointZero inView:v.superview];
+}
+
 - (void)toggleDrawer {
     self.open = !self.open;
+    self.launcher.hidden = self.open;
+    if (self.open) {
+        [self.launcherAnimation stopAnimating];
+    } else {
+        [self.launcherAnimation startAnimating];
+    }
     CGRect bounds = self.window.rootViewController.view.bounds;
     CGFloat drawerW = self.drawer.bounds.size.width;
     [UIView animateWithDuration:0.25 animations:^{
