@@ -2,12 +2,84 @@
 #import <mach-o/dyld.h>
 #import <mach-o/getsect.h>
 #include <stdlib.h>
+#include <dlfcn.h>
+#include <mach/mach_time.h>
+#include <time.h>
+#include <QuartzCore/QuartzCore.h>
 #include "PadCore.h"
 
 // Runtime key share. The other share lives in the Rust core; neither
 // half alone decodes the signature/patch data.
 const uint32_t kShareBValue = 0x8c14d207u;
 static const uint32_t kShareB = 0x8c14d207u;
+
+
+// Speed hack: virtual monotonic clock. Interposed time sources return
+// scaled time so game animations/logic run faster. Wall clock
+// (gettimeofday/time) is left alone.
+static volatile double gSpeedFactor = 1.0;
+static uint64_t gBaseReal = 0;
+static uint64_t gBaseVirtual = 0;
+
+typedef uint64_t (*MachAbsFn)(void);
+static MachAbsFn RealMachAbs(void) {
+    static MachAbsFn fn = NULL;
+    if (!fn) fn = (MachAbsFn)dlsym(RTLD_NEXT, "mach_absolute_time");
+    return fn;
+}
+
+static uint64_t VirtualTicks(void) {
+    uint64_t real = RealMachAbs()();
+    if (!gBaseReal) {
+        gBaseReal = real;
+        gBaseVirtual = real;
+    }
+    double elapsed = (double)(real - gBaseReal) * gSpeedFactor;
+    return gBaseVirtual + (uint64_t)elapsed;
+}
+
+static void SetSpeedFactor(double factor) {
+    uint64_t v = VirtualTicks();
+    gBaseReal = RealMachAbs()();
+    gBaseVirtual = v;
+    gSpeedFactor = factor;
+}
+
+static uint64_t PadMachAbsoluteTime(void) {
+    return VirtualTicks();
+}
+
+typedef uint64_t (*ClockNsecFn)(clockid_t);
+static uint64_t PadClockGettimeNsec(clockid_t clock) {
+    static ClockNsecFn realFn = NULL;
+    if (!realFn) realFn = (ClockNsecFn)dlsym(RTLD_NEXT, "clock_gettime_nsec_np");
+    if (clock == CLOCK_REALTIME) return realFn(clock);
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    __uint128_t ns = (__uint128_t)VirtualTicks() * tb.numer / tb.denom;
+    return (uint64_t)ns;
+}
+
+typedef CFTimeInterval (*MediaTimeFn)(void);
+static CFTimeInterval PadCurrentMediaTime(void) {
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    double ns = (double)VirtualTicks() * (double)tb.numer / (double)tb.denom;
+    return ns / 1e9;
+}
+
+#define PAD_INTERPOSE(replacement, original)                              \
+    __attribute__((used)) static struct {                                 \
+        const void *replacement;                                          \
+        const void *original;                                             \
+    } _pad_interpose_##original                                           \
+        __attribute__((section("__DATA,__interpose"))) = {                \
+            (const void *)(unsigned long)&replacement,                    \
+            (const void *)(unsigned long)&original}
+
+PAD_INTERPOSE(PadMachAbsoluteTime, mach_absolute_time);
+PAD_INTERPOSE(PadClockGettimeNsec, clock_gettime_nsec_np);
+PAD_INTERPOSE(PadCurrentMediaTime, CACurrentMediaTime);
 
 static UIColor *Gold(void) {
     return [UIColor colorWithRed:0.831 green:0.686 blue:0.216 alpha:1.0];
@@ -197,7 +269,25 @@ static BOOL PadVerify(void) {
                 forControlEvents:UIControlEventValueChanged];
     [row addSubview:self.oneHitSwitch];
 
-    self.status = [self label:@"" frame:CGRectMake(18, 178, drawerW - 36, 20) size:12 bold:NO];
+    UIView *speedRow = [[UIView alloc] initWithFrame:CGRectMake(14, 178, drawerW - 28, 52)];
+    speedRow.backgroundColor = [UIColor colorWithWhite:0.12 alpha:1.0];
+    speedRow.layer.cornerRadius = 8;
+    [self.drawer addSubview:speedRow];
+    [speedRow addSubview:[self label:@"倍速" frame:CGRectMake(12, 0, 60, 52) size:15 bold:YES]];
+    UISegmentedControl *speed = [[UISegmentedControl alloc]
+        initWithItems:@[@"1x", @"2x", @"3x", @"5x"]];
+    speed.frame = CGRectMake(72, 10, speedRow.bounds.size.width - 84, 32);
+    speed.selectedSegmentIndex = 0;
+    speed.selectedSegmentTintColor = Gold();
+    [speed setTitleTextAttributes:@{NSForegroundColorAttributeName: Ink()}
+                         forState:UIControlStateNormal];
+    [speed setTitleTextAttributes:@{NSForegroundColorAttributeName: UIColor.blackColor}
+                         forState:UIControlStateSelected];
+    [speed addTarget:self action:@selector(speedChanged:)
+            forControlEvents:UIControlEventValueChanged];
+    [speedRow addSubview:speed];
+
+    self.status = [self label:@"" frame:CGRectMake(18, 240, drawerW - 36, 20) size:12 bold:NO];
     self.status.textColor = [UIColor colorWithWhite:0.65 alpha:1.0];
     [self.drawer addSubview:self.status];
     [self refreshStatus];
@@ -256,6 +346,11 @@ static BOOL PadVerify(void) {
         return;
     }
     [self refreshStatus];
+}
+
+- (void)speedChanged:(UISegmentedControl *)sender {
+    static const double factors[] = {1.0, 2.0, 3.0, 5.0};
+    SetSpeedFactor(factors[sender.selectedSegmentIndex]);
 }
 
 - (void)exitApp {

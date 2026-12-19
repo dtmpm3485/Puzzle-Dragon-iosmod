@@ -23,7 +23,7 @@ LINK_FLAGS=(-target arm64-apple-ios16.0 -isysroot "$IOS_SDK" -shared
   -Wl,-arch,arm64 -Wl,-platform_version,ios,16.0,16.5
   -Wl,-install_name,@rpath/PadMod.framework/PadMod
   -Wl,-dead_strip -Wl,-exported_symbols_list,objc/exports.txt
-  -framework Foundation -framework UIKit -framework CoreGraphics -lc++)
+  -framework Foundation -framework UIKit -framework CoreGraphics -framework QuartzCore -lc++)
 if [ "$(uname)" = "Linux" ]; then
   ln -sf "$(command -v ld64.lld || command -v ld64.lld-23)" /tmp/ld64.lld
   LINK_FLAGS+=(-fuse-ld=/tmp/ld64.lld)
