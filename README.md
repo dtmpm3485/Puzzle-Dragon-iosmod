@@ -2,11 +2,15 @@
 
 AUTOCAT JP iOS MOD for Puzzle & Dragons.
 
-- Feature: one-hit (toggle in the menu)
-- UI: right-edge tab, black/gold drawer, app-exit button
-- Core: Rust (`no_std`, no external crates) — signature scan and the
-  in-memory patch. Signature/patch data is stored encoded; the key is
-  split between the Rust core and the Objective-C side.
+- Feature: one-hit (toggle in the menu, on by default)
+- UI: rainbow menu icon (draggable), black/gold drawer, app-exit button
+- Patch: direct Mach-O patch, same shape as the other AUTOCAT JP mods.
+  The HP subtraction branches to a cave stub that reads a config byte
+  in a `__DATA,__padcfg` section; the framework UI writes that byte.
+  Runtime code patching is blocked by code signing on stock iOS.
+- Core: Rust (`no_std`, no external crates) — signature verification
+  before enabling. Signature data is stored encoded; the key is split
+  between the Rust core and the Objective-C side.
 - UI/entry: Objective-C++ (`objc/PadMod.mm`)
 
 ## Build
@@ -18,5 +22,5 @@ python3 tools/inject.py <decrypted.ipa> [out.ipa]
 ```
 
 The output IPA is unsigned. Sign it with ESign before installing.
-The game binary itself is not modified; only a load command for
-`PadMod.framework` is added.
+`tools/inject.py` applies the patch, adds the `__padcfg` section and a
+load command for `PadMod.framework`, and copies the framework in.
