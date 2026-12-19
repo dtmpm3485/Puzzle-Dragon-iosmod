@@ -42,7 +42,18 @@ STUB_WORDS = [
     0xAB1C811C,  # adds x28, x8, x28, lsl #32
     0x542BFAE1,  # b.mi 0x100563fa8 (HP = 0)
     0x17D15FC5,  # b 0x100563f64
+    # Combo-absorb bypass stub (entered from 0x56383c, flags from the
+    # threshold compare still live; ldrb/cbnz do not touch them).
+    0xF000DE69,  # adrp x9, cfg@PAGE
+    0x39700129,  # ldrb w9, [x9, #0xc00]
+    0x35000069,  # cbnz w9, skip
+    0x542BC36B,  # b.lt 0x1005638c8 (combo above threshold: no absorb)
+    0x17D15DF8,  # b 0x100563840 (absorb path)
+    0x17D15E19,  # skip: b 0x1005638c8
 ]
+SITE2 = 0x56383C           # b.lt past the combo-absorb block
+SITE2_ORIGINAL = 0x5400046B
+STUB2_VMADDR = STUB_VMADDR + 48
 
 
 def patch_binary(data: bytes) -> bytes:
@@ -55,6 +66,14 @@ def patch_binary(data: bytes) -> bytes:
         struct.pack_into("<I", out, SITE, branch)
     else:
         sys.exit(f"unexpected word at patch site: {site_word:#x}; stop")
+    site2_word = struct.unpack_from("<I", out, SITE2)[0]
+    branch2 = 0x14000000 | (((STUB2_VMADDR - (0x100000000 + SITE2)) // 4) & 0x3FFFFFF)
+    if site2_word == branch2:
+        print("combo-absorb branch already present")
+    elif site2_word == SITE2_ORIGINAL:
+        struct.pack_into("<I", out, SITE2, branch2)
+    else:
+        sys.exit(f"unexpected word at combo-absorb site: {site2_word:#x}; stop")
     cave = bytes(out[STUB:STUB + 4 * len(STUB_WORDS)])
     stub_bytes = struct.pack("<%dI" % len(STUB_WORDS), *STUB_WORDS)
     if cave == stub_bytes:
